@@ -33,9 +33,8 @@ jobs:
       - name: Generate Persian voice
         run: python voice.py
 
-      - name: Create background image
-        run: |
-          python -c "from PIL import Image; Image.new('RGB',(1920,1080),(5,12,35)).save('output/background.png')"
+      - name: Download NASA images
+        run: python fetch_images.py
 
       - name: Create video
         run: python video.py
