@@ -1,12 +1,16 @@
 
 import os
 import json
+import time
 import urllib.request
 import urllib.error
 from pathlib import Path
 
 API_KEY = os.getenv("GEMINI_API_KEY")
-TOPIC = os.getenv("VIDEO_TOPIC", "چگونه سیاه‌چاله‌ها تشکیل می‌شوند؟")
+TOPIC = os.getenv(
+    "VIDEO_TOPIC",
+    "چگونه سیاه‌چاله‌ها تشکیل می‌شوند؟"
+)
 
 def generate_script(topic):
     if not API_KEY:
@@ -27,7 +31,9 @@ def generate_script(topic):
 - شروع جذاب
 - توضیح علمی و دقیق
 - زبان فارسی روان
-- ساختار مناسب ویدیوی کوتاه
+- ساختار مناسب ویدیوی آموزشی
+- تقسیم متن به ۶ بخش مشخص
+- هر بخش دارای عنوان کوتاه باشد
 - پایان تأثیرگذار
 
 فقط متن سناریو را تولید کن.
@@ -46,15 +52,32 @@ def generate_script(topic):
         method="POST"
     )
 
-    try:
-        with urllib.request.urlopen(request, timeout=90) as response:
-            result = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as error:
-        print("Gemini API Error:", error.code)
-        print(error.read().decode("utf-8"))
-        raise
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(
+                request, timeout=90
+            ) as response:
+                result = json.loads(
+                    response.read().decode("utf-8")
+                )
 
-    return result["candidates"][0]["content"]["parts"][0]["text"]
+            return result["candidates"][0]["content"]["parts"][0]["text"]
+
+        except urllib.error.HTTPError as error:
+            message = error.read().decode("utf-8")
+            print("Gemini API Error:", error.code, message)
+
+            if error.code not in (429, 500, 502, 503, 504):
+                raise
+
+            if attempt == 4:
+                raise
+
+            wait = 15 * (attempt + 1)
+            print(f"Retrying in {wait} seconds...")
+            time.sleep(wait)
+
+    raise RuntimeError("Script generation failed")
 
 
 def main():
@@ -64,7 +87,9 @@ def main():
 
     Path("output").mkdir(exist_ok=True)
 
-    with open("output/script.txt", "w", encoding="utf-8") as file:
+    with open(
+        "output/script.txt", "w", encoding="utf-8"
+    ) as file:
         file.write(script)
 
     print("Script generated successfully!")
