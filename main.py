@@ -2,13 +2,17 @@
 import os
 import json
 import time
+import random
 import urllib.request
 import urllib.error
 from pathlib import Path
 
 API_KEY = os.getenv("GEMINI_API_KEY")
 
-MODEL = "gemini-3.8-flash"
+MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-3.8-flash"
+]
 
 TOPIC = os.getenv(
     "VIDEO_TOPIC",
@@ -16,26 +20,16 @@ TOPIC = os.getenv(
 )
 
 
-def generate_storyboard():
-
-    if not API_KEY:
-        raise ValueError("GEMINI_API_KEY is missing")
-
-    url = (
-        "https://generativelanguage.googleapis.com/"
-        f"v1beta/models/{MODEL}:generateContent"
-        f"?key={API_KEY}"
-    )
-
-    prompt = f"""
-برای یک مستند علمی سینمایی و دقیق درباره موضوع زیر،
-یک سناریوی کامل و نقشه انیمیشن سه‌بعدی تولید کن.
+def build_prompt():
+    return f"""
+برای یک مستند علمی سینمایی درباره موضوع زیر،
+سناریوی دقیق و نقشه انیمیشن سه‌بعدی تولید کن.
 
 موضوع: {TOPIC}
 
 خروجی فقط JSON معتبر باشد.
 
-ساختار خروجی:
+ساختار:
 
 {{
   "title": "عنوان مستند",
@@ -46,39 +40,76 @@ def generate_storyboard():
       "narration": "متن کامل گویندگی",
       "visual_description": "شرح دقیق تصویر سه‌بعدی",
       "objects": ["اشیای موجود در صحنه"],
-      "actions": ["حرکت‌ها و اتفاقات تصویری به ترتیب"],
-      "camera": "زاویه و حرکت دوربین",
+      "actions": ["حرکت‌ها و اتفاقات تصویری"],
+      "camera": "حرکت و زاویه دوربین",
       "duration": 20
     }}
   ]
 }}
 
 قوانین:
-
-- دقیقاً ۶ صحنه مستقل تولید کن.
-- روایت علمی، دقیق و بدون اطلاعات ساختگی باشد.
+- دقیقاً ۶ صحنه تولید کن.
+- اطلاعات علمی دقیق و بدون جعل باشند.
 - متن فارسی روان و مناسب گویندگی مستند باشد.
-- هر صحنه ادامه منطقی صحنه قبلی باشد.
-- اتفاقات تصویری دقیقاً با متن گویندگی هماهنگ باشند.
-- حرکت اجسام و دوربین را با جزئیات توضیح بده.
-- شکل، اندازه نسبی، جهت حرکت و تغییرات پدیده‌ها را مشخص کن.
+- صحنه‌ها ادامه منطقی یکدیگر باشند.
+- تصاویر دقیقاً با متن گویندگی هماهنگ باشند.
+- حرکت اجسام و دوربین را با جزئیات شرح بده.
+- اندازه نسبی، جهت حرکت و تغییرات را مشخص کن.
 - از توصیف‌های مبهم خودداری کن.
-- برای هر صحنه یک روایت مستقل و قابل گویندگی بنویس.
 - مدت هر صحنه بر حسب ثانیه باشد.
-- از تکرار غیرضروری مطالب خودداری کن.
 """
 
+
+def validate_storyboard(storyboard):
+    scenes = storyboard.get("scenes", [])
+
+    if len(scenes) != 6:
+        raise ValueError("Expected exactly 6 scenes")
+
+    required = [
+        "narration",
+        "visual_description",
+        "objects",
+        "actions",
+        "camera"
+    ]
+
+    for index, scene in enumerate(scenes, start=1):
+        for key in required:
+            if key not in scene:
+                raise ValueError(
+                    f"Missing {key} in scene {index}"
+                )
+
+        if not isinstance(scene["narration"], str):
+            raise ValueError(
+                f"Invalid narration in scene {index}"
+            )
+
+        if not scene["narration"].strip():
+            raise ValueError(
+                f"Empty narration in scene {index}"
+            )
+
+    return storyboard
+
+
+def request_model(model):
+    url = (
+        "https://generativelanguage.googleapis.com/"
+        f"v1beta/models/{model}:generateContent"
+    )
+
     data = {
-        "contents": [
-            {
-                "parts": [
-                    {"text": prompt}
-                ]
-            }
-        ],
+        "contents": [{
+            "parts": [{
+                "text": build_prompt()
+            }]
+        }],
         "generationConfig": {
             "responseMimeType": "application/json",
-            "temperature": 0.3
+            "temperature": 0.3,
+            "maxOutputTokens": 12000
         }
     }
 
@@ -86,136 +117,123 @@ def generate_storyboard():
         url,
         data=json.dumps(data).encode("utf-8"),
         headers={
-            "Content-Type": "application/json"
+            "Content-Type": "application/json",
+            "x-goog-api-key": API_KEY
         },
         method="POST"
     )
 
-    for attempt in range(5):
+    with urllib.request.urlopen(
+        request,
+        timeout=180
+    ) as response:
+        result = json.loads(
+            response.read().decode("utf-8")
+        )
 
-        try:
-            with urllib.request.urlopen(
-                request,
-                timeout=120
-            ) as response:
+    raw = result["candidates"][0]["content"]["parts"][0]["text"]
 
-                result = json.loads(
-                    response.read().decode("utf-8")
+    storyboard = json.loads(raw)
+
+    return validate_storyboard(storyboard)
+
+
+def generate_storyboard():
+
+    if not API_KEY:
+        raise ValueError("GEMINI_API_KEY is missing")
+
+    for model in MODELS:
+
+        print(f"Trying Gemini model: {model}")
+
+        for attempt in range(3):
+
+            try:
+                storyboard = request_model(model)
+
+                print(
+                    f"Storyboard generated with {model}"
                 )
 
-            raw = result["candidates"][0]["content"]["parts"][0]["text"]
+                return storyboard
 
-            storyboard = json.loads(raw)
+            except urllib.error.HTTPError as error:
 
-            scenes = storyboard.get("scenes", [])
-
-            if len(scenes) != 6:
-                raise ValueError(
-                    "Expected exactly 6 scenes"
+                body = error.read().decode(
+                    "utf-8",
+                    errors="replace"
                 )
 
-            for scene in scenes:
+                print(
+                    f"Gemini error {error.code} on {model}"
+                )
+                print(body)
 
-                required = [
-                    "narration",
-                    "visual_description",
-                    "objects",
-                    "actions",
-                    "camera"
-                ]
+                if error.code == 404:
+                    print("Model unavailable. Switching model.")
+                    break
 
-                for key in required:
+                if error.code not in (
+                    429, 500, 502, 503, 504
+                ):
+                    raise
 
-                    if key not in scene:
-                        raise ValueError(
-                            f"Missing {key} in scene "
-                            f"{scene.get('number')}"
-                        )
+            except (
+                urllib.error.URLError,
+                TimeoutError,
+                OSError
+            ) as error:
 
-                if not scene["narration"].strip():
-                    raise ValueError(
-                        f"Empty narration in scene "
-                        f"{scene.get('number')}"
-                    )
+                print(
+                    f"Connection error on {model}: {error}"
+                )
 
-            return storyboard
+            except (
+                json.JSONDecodeError,
+                KeyError,
+                IndexError,
+                ValueError
+            ) as error:
 
-        except urllib.error.HTTPError as error:
+                print(
+                    f"Invalid model response: {error}"
+                )
 
-            error_body = error.read().decode(
-                "utf-8",
-                errors="replace"
-            )
+                if attempt == 2:
+                    break
 
-            print(
-                "Gemini API Error:",
-                error.code
-            )
+            if attempt < 2:
+                wait = (10 * (2 ** attempt)) + random.randint(1, 5)
 
-            print(error_body)
+                print(
+                    f"Retrying {model} in {wait} seconds..."
+                )
 
-            if error.code not in (
-                429, 500, 502, 503, 504
-            ):
-                raise
+                time.sleep(wait)
 
-            if attempt == 4:
-                raise
-
-            wait_time = 20 * (2 ** attempt)
-
-            print(
-                f"Retrying in {wait_time} seconds..."
-            )
-
-            time.sleep(wait_time)
-
-        except (
-            urllib.error.URLError,
-            TimeoutError
-        ) as error:
-
-            print("Network Error:", error)
-
-            if attempt == 4:
-                raise
-
-            wait_time = 20 * (2 ** attempt)
-
-            print(
-                f"Retrying in {wait_time} seconds..."
-            )
-
-            time.sleep(wait_time)
+        print(f"Switching from {model}...")
 
     raise RuntimeError(
-        "Storyboard generation failed"
+        "All Gemini models failed. "
+        "Check Gemini API availability and project limits."
     )
 
 
 def main():
 
     output_dir = Path("output")
-
-    output_dir.mkdir(
-        parents=True,
-        exist_ok=True
-    )
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     print("Generating documentary storyboard...")
 
     storyboard = generate_storyboard()
 
-    storyboard_path = (
-        output_dir / "storyboard.json"
-    )
-
     with open(
-        storyboard_path,
+        output_dir / "storyboard.json",
         "w",
         encoding="utf-8"
     ) as file:
-
         json.dump(
             storyboard,
             file,
@@ -228,21 +246,15 @@ def main():
         for scene in storyboard["scenes"]
     )
 
-    script_path = (
-        output_dir / "script.txt"
-    )
-
     with open(
-        script_path,
+        output_dir / "script.txt",
         "w",
         encoding="utf-8"
     ) as file:
-
         file.write(full_script)
 
     print("Script generated successfully.")
     print("Six-scene storyboard generated.")
-    print("Output:", output_dir)
 
 
 if __name__ == "__main__":
