@@ -488,7 +488,8 @@ def render_scene(index):
 
     scene = bpy.context.scene
 
-    scene.render.engine = "BLENDER_EEVEE_NEXT"
+    # Blender 5.0.1 compatible render engine
+    scene.render.engine = "BLENDER_EEVEE"
 
     scene.render.resolution_x = 1920
     scene.render.resolution_y = 1080
