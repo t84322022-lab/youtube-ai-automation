@@ -24,68 +24,78 @@ def get_json(url):
         return json.loads(response.read())
 
 def download_video(query, index):
-    params = urllib.parse.urlencode({
-        "q": query,
-        "media_type": "video",
-        "page_size": 10
-    })
+    try:
+        params = urllib.parse.urlencode({
+            "q": query,
+            "media_type": "video",
+            "page_size": 10
+        })
 
-    results = get_json(
-        "https://images-api.nasa.gov/search?" + params
-    )
-
-    items = results.get("collection", {}).get("items", [])
-
-    for item in items:
-        data = item.get("data", [{}])[0]
-        nasa_id = data.get("nasa_id")
-
-        if not nasa_id:
-            continue
-
-        manifest = get_json(
-            f"https://images-api.nasa.gov/asset/{nasa_id}"
+        results = get_json(
+            "https://images-api.nasa.gov/search?" + params
         )
 
-        files = [
-            x.get("href", "")
-            for x in manifest.get("collection", {}).get("items", [])
-        ]
+        items = results.get("collection", {}).get("items", [])
 
-        videos = [
-            x for x in files
-            if x.lower().endswith(".mp4")
-        ]
+        for item in items:
+            data = item.get("data", [{}])[0]
+            nasa_id = data.get("nasa_id")
 
-        if not videos:
-            continue
+            if not nasa_id:
+                continue
 
-        for video_url in videos:
             try:
-                request = urllib.request.Request(
-                    video_url,
-                    headers={"User-Agent": "Mozilla/5.0"}
+                manifest = get_json(
+                    "https://images-api.nasa.gov/asset/"
+                    + urllib.parse.quote(nasa_id, safe="")
                 )
 
-                with urllib.request.urlopen(
-                    request, timeout=120
-                ) as response:
-                    content = response.read()
+                files = [
+                    x.get("href", "")
+                    for x in manifest.get("collection", {}).get("items", [])
+                ]
 
-                if len(content) < 100000:
+                videos = [
+                    x for x in files
+                    if x.lower().split("?")[0].endswith(".mp4")
+                ]
+
+                if not videos:
                     continue
 
-                path = OUTPUT / f"scene_{index}.mp4"
-                path.write_bytes(content)
+                for video_url in videos:
+                    try:
+                        request = urllib.request.Request(
+                            video_url,
+                            headers={"User-Agent": "Mozilla/5.0"}
+                        )
 
-                print("Downloaded:", query)
-                return True
+                        with urllib.request.urlopen(
+                            request, timeout=120
+                        ) as response:
+                            content = response.read()
+
+                        if len(content) < 100000:
+                            continue
+
+                        path = OUTPUT / f"scene_{index}.mp4"
+                        path.write_bytes(content)
+
+                        print("Downloaded:", query)
+                        return True
+
+                    except Exception as error:
+                        print("Video download failed:", error)
 
             except Exception as error:
-                print("Download error:", error)
+                print("Skipping NASA result:", error)
 
-    print("No video found:", query)
-    return False
+        print("No video found:", query)
+        return False
+
+    except Exception as error:
+        print("Search failed:", query, error)
+        return False
 
 def main():
     success = 0
