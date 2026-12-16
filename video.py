@@ -1,86 +1,89 @@
 
 from pathlib import Path
-import math
-import numpy as np
-from PIL import Image, ImageDraw, ImageFont
-from moviepy import AudioFileClip, ImageClip, concatenate_videoclips
+from moviepy import (
+    AudioFileClip,
+    VideoFileClip,
+    concatenate_videoclips,
+    vfx
+)
 
-def create_scene(text, index, duration, size=(1280, 720)):
-    width, height = size
-    image = Image.new("RGB", size, (4, 8, 28))
-    draw = ImageDraw.Draw(image)
+OUTPUT = Path("output")
+VIDEO_DIR = OUTPUT / "videos"
 
-    # Star field
-    import random
-    random.seed(index)
-    for _ in range(180):
-        x = random.randint(0, width)
-        y = random.randint(0, height)
-        r = random.choice([1, 1, 2])
-        draw.ellipse((x-r, y-r, x+r, y+r), fill=(180, 195, 230))
+def prepare_clip(path, duration):
+    clip = VideoFileClip(str(path)).without_audio()
 
-    # Glowing central object
-    cx, cy = width // 2, height // 2
-    for radius in range(180, 20, -8):
-        shade = max(15, 100 - radius // 2)
-        draw.ellipse(
-            (cx-radius, cy-radius, cx+radius, cy+radius),
-            outline=(shade // 2, shade, min(255, shade * 2)),
-            width=5
-        )
+    # Repeat short clips until they fill their assigned duration
+    clip = clip.with_effects([
+        vfx.Loop(duration=duration)
+    ])
 
-    # Persian scene title
-    try:
-        font = ImageFont.truetype(
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 36
-        )
-    except OSError:
-        font = ImageFont.load_default()
+    # Fit the video to a 16:9 frame
+    if clip.w / clip.h > 16 / 9:
+        clip = clip.resized(height=720)
+    else:
+        clip = clip.resized(width=1280)
 
-    draw.text((width // 2, height - 90), text[:65],
-              fill="white", font=font, anchor="mm", direction="rtl")
-
-    return np.array(image)
-
-def create_video():
-    output = Path("output")
-    audio_path = output / "voice.wav"
-    script_path = output / "script.txt"
-
-    if not audio_path.exists() or not script_path.exists():
-        raise FileNotFoundError("script.txt or voice.wav not found")
-
-    audio = AudioFileClip(str(audio_path))
-    script = script_path.read_text(encoding="utf-8")
-    sentences = [s.strip() for s in script.replace("؟", ".").split(".") if s.strip()]
-
-    if not sentences:
-        sentences = ["سفری شگفت‌انگیز به دنیای علم"]
-
-    scenes = []
-    scene_duration = audio.duration / len(sentences)
-
-    for i, sentence in enumerate(sentences):
-        frame = create_scene(sentence, i, scene_duration)
-        clip = ImageClip(frame).with_duration(scene_duration)
-
-        # Slow zoom effect
-        clip = clip.resized(lambda t: 1 + 0.04 * t / scene_duration)
-        clip = clip.with_position("center")
-        scenes.append(clip)
-
-    video = concatenate_videoclips(scenes, method="compose")
-    video = video.with_audio(audio)
-
-    video.write_videofile(
-        str(output / "final_video.mp4"),
-        fps=24,
-        codec="libx264",
-        audio_codec="aac"
+    clip = clip.cropped(
+        x_center=clip.w / 2,
+        y_center=clip.h / 2,
+        width=1280,
+        height=720
     )
 
+    return clip.with_duration(duration)
+
+
+def create_video():
+    audio_path = OUTPUT / "voice.wav"
+
+    if not audio_path.exists():
+        raise FileNotFoundError("voice.wav not found")
+
+    video_files = sorted(VIDEO_DIR.glob("*.mp4"))
+
+    if not video_files:
+        raise FileNotFoundError("No NASA videos found")
+
+    print("Found videos:", len(video_files))
+
+    audio = AudioFileClip(str(audio_path))
+
+    segment_duration = audio.duration / len(video_files)
+
+    clips = []
+
+    for path in video_files:
+        print("Processing:", path.name)
+
+        clip = prepare_clip(path, segment_duration)
+        clips.append(clip)
+
+    final_video = concatenate_videoclips(
+        clips,
+        method="compose"
+    )
+
+    final_video = final_video.with_audio(audio)
+
+    output_path = OUTPUT / "final_video.mp4"
+
+    final_video.write_videofile(
+        str(output_path),
+        fps=24,
+        codec="libx264",
+        audio_codec="aac",
+        preset="ultrafast"
+    )
+
+    final_video.close()
     audio.close()
-    print("Animated video generated!")
+
+    for clip in clips:
+        clip.close()
+
+    print("Final NASA video created successfully!")
+
 
 if __name__ == "__main__":
     create_video()
