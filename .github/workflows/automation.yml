@@ -36,6 +36,9 @@ jobs:
       - name: Download NASA images
         run: python fetch_images.py
 
+      - name: Download NASA videos
+        run: python fetch_videos.py
+
       - name: Create video
         run: python video.py
 
