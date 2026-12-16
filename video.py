@@ -1,46 +1,86 @@
 
 from pathlib import Path
-from moviepy import VideoFileClip, AudioFileClip
+from moviepy import (
+    VideoFileClip,
+    AudioFileClip,
+    concatenate_videoclips,
+    vfx
+)
 
 OUTPUT = Path("output")
+VIDEO_DIR = OUTPUT / "videos"
+AUDIO_DIR = OUTPUT / "audio"
 
 def create_video():
-    animation_path = OUTPUT / "videos" / "scene_1.mp4"
-    audio_path = OUTPUT / "voice.mp3"
-    final_path = OUTPUT / "final_video.mp4"
+    scene_clips = []
 
-    if not animation_path.exists():
-        raise FileNotFoundError("3D animation not found")
+    for index in range(1, 7):
+        video_path = VIDEO_DIR / f"scene_{index}.mp4"
+        audio_path = AUDIO_DIR / f"scene_{index}.mp3"
 
-    if not audio_path.exists():
-        raise FileNotFoundError("Persian narration not found")
+        if not video_path.exists():
+            raise FileNotFoundError(
+                f"Animation missing: {video_path}"
+            )
 
-    video = VideoFileClip(str(animation_path))
-    audio = AudioFileClip(str(audio_path))
+        if not audio_path.exists():
+            raise FileNotFoundError(
+                f"Narration missing: {audio_path}"
+            )
 
-    # Match animation duration to narration
-    if video.duration < audio.duration:
-        raise ValueError(
-            "Animation is shorter than narration. "
-            "More animated scenes are required."
+        print(f"Combining scene {index}...")
+
+        video = VideoFileClip(str(video_path))
+        audio = AudioFileClip(str(audio_path))
+
+        # Match scene duration to its narration
+        if video.duration < audio.duration:
+            video = video.with_effects([
+                vfx.Loop(duration=audio.duration)
+            ])
+
+        video = video.subclipped(0, audio.duration)
+
+        # Fit to Full HD 16:9
+        video = video.resized(height=1080)
+
+        if video.w < 1920:
+            video = video.resized(width=1920)
+
+        video = video.cropped(
+            x_center=video.w / 2,
+            y_center=video.h / 2,
+            width=1920,
+            height=1080
         )
 
-    video = video.subclipped(0, audio.duration)
-    video = video.with_audio(audio)
+        video = video.with_audio(audio)
 
-    video.write_videofile(
-        str(final_path),
+        scene_clips.append(video)
+
+    final_video = concatenate_videoclips(
+        scene_clips,
+        method="compose"
+    )
+
+    output_path = OUTPUT / "final_video.mp4"
+
+    final_video.write_videofile(
+        str(output_path),
         fps=24,
         codec="libx264",
         audio_codec="aac",
-        preset="ultrafast",
-        bitrate="8000k"
+        preset="medium",
+        bitrate="12000k"
     )
 
-    video.close()
-    audio.close()
+    final_video.close()
 
-    print("Final video created:", final_path)
+    for clip in scene_clips:
+        clip.close()
+
+    print("Final Full HD documentary created:", output_path)
+
 
 if __name__ == "__main__":
     create_video()
