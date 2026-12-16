@@ -19,6 +19,12 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y blender
+          blender --version
+
       - name: Install dependencies
         run: pip install -r requirements.txt
 
@@ -30,13 +36,10 @@ jobs:
       - name: Generate Persian narration
         run: python voice.py
 
-      - name: Download NASA images
-        run: python fetch_images.py
+      - name: Create animation
+        run: python animation.py
 
-      - name: Download NASA videos
-        run: python fetch_videos.py
-
-      - name: Create video
+      - name: Create final video
         run: python video.py
 
       - name: Save generated files
