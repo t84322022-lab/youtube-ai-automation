@@ -27,10 +27,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python main.py
 
-      - name: Download Persian voice
-        run: python -m piper_tts.download_voices fa_IR-amir-medium
-
-      - name: Generate Persian voice
+      - name: Generate Persian narration
         run: python voice.py
 
       - name: Download NASA images
