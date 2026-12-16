@@ -19,13 +19,19 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Run AI system
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Generate script
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python main.py
 
-      - name: Save generated script
+      - name: Generate Persian voice
+        run: python voice.py
+
+      - name: Save generated files
         uses: actions/upload-artifact@v4
         with:
-          name: generated-script
-          path: output/script.txt
+          name: youtube-output
+          path: output/
