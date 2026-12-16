@@ -1,50 +1,46 @@
 
-from pathlib import Path
-import subprocess
-import shutil
-
-OUTPUT = Path("output/videos")
-OUTPUT.mkdir(parents=True, exist_ok=True)
-
-if not shutil.which("blender"):
-    raise RuntimeError("Blender is not installed")
-
-output_file = str((OUTPUT / "scene_1.mp4").resolve())
-
-BLENDER_SCRIPT = r'''
 import bpy
+import json
 import math
 import random
-
+import sys
+from pathlib import Path
 from mathutils import Vector
 
-# Clear scene
+args = sys.argv
+scene_index = int(args[args.index("--") + 1])
+
+ROOT = Path.cwd()
+OUTPUT = ROOT / "output"
+VIDEO_DIR = OUTPUT / "videos"
+
+storyboard = json.loads(
+    (OUTPUT / "storyboard.json").read_text(encoding="utf-8")
+)
+
+scenes = storyboard["scenes"]
+scene_data = scenes[scene_index - 1]
+
+VIDEO_DIR.mkdir(parents=True, exist_ok=True)
+
+# Reset scene
 bpy.ops.object.select_all(action="SELECT")
 bpy.ops.object.delete(use_global=False)
 
 scene = bpy.context.scene
-scene.render.engine = "BLENDER_EEVEE"
+scene.render.engine = "BLENDER_EEVEE_NEXT"
 
-# HD settings
 scene.render.resolution_x = 1920
 scene.render.resolution_y = 1080
 scene.render.resolution_percentage = 100
 scene.render.fps = 24
 
+duration = int(scene_data.get("duration", 20))
 scene.frame_start = 1
-scene.frame_end = 144
+scene.frame_end = duration * 24
 
-# World background
-world = bpy.data.worlds.new("Deep Space")
-scene.world = world
-world.use_nodes = True
-world.node_tree.nodes["Background"].inputs[0].default_value = (
-    0.001, 0.002, 0.012, 1
-)
-world.node_tree.nodes["Background"].inputs[1].default_value = 0.15
-
-# Material helper
-def emission_material(name, color, strength):
+# Materials
+def material(name, color, strength=1):
     mat = bpy.data.materials.new(name)
     mat.diffuse_color = (*color, 1)
     mat.use_nodes = True
@@ -53,205 +49,231 @@ def emission_material(name, color, strength):
     nodes.clear()
 
     output = nodes.new("ShaderNodeOutputMaterial")
-    emission = nodes.new("ShaderNodeEmission")
-
-    emission.inputs["Color"].default_value = (*color, 1)
-    emission.inputs["Strength"].default_value = strength
+    shader = nodes.new("ShaderNodeEmission")
+    shader.inputs["Color"].default_value = (*color, 1)
+    shader.inputs["Strength"].default_value = strength
 
     mat.node_tree.links.new(
-        emission.outputs[0],
+        shader.outputs[0],
         output.inputs["Surface"]
     )
 
     return mat
 
-orange = emission_material(
-    "Hot Accretion Gas", (1.0, 0.20, 0.025), 4
+black = material("Space Black", (0.001, 0.002, 0.008))
+orange = material("Hot Gas", (1.0, 0.16, 0.02), 3)
+blue = material("Blue Plasma", (0.05, 0.25, 1.0), 2)
+white = material("Stars", (0.8, 0.9, 1.0), 2)
+gold = material("Golden Light", (1.0, 0.55, 0.08), 4)
+
+# Background
+world = bpy.data.worlds.new("Deep Space")
+scene.world = world
+world.use_nodes = True
+world.node_tree.nodes["Background"].inputs[0].default_value = (
+    0.001, 0.002, 0.015, 1
 )
 
-gold = emission_material(
-    "Inner Hot Ring", (1.0, 0.65, 0.12), 7
-)
+# Camera
+bpy.ops.object.camera_add(location=(0, -10, 4))
+camera = bpy.context.object
+scene.camera = camera
 
-blue = emission_material(
-    "Outer Plasma", (0.12, 0.35, 1.0), 2
-)
+def point_camera(target):
+    direction = Vector(target) - camera.location
+    camera.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
 
-white = emission_material(
-    "Distant Stars", (0.65, 0.78, 1.0), 3
-)
+point_camera((0, 0, 0))
+camera.data.lens = 45
 
-black = bpy.data.materials.new("Black Hole")
-black.diffuse_color = (0.001, 0.001, 0.002, 1)
+# Star field
+random.seed(20 + scene_index)
 
-# Central black hole
-bpy.ops.mesh.primitive_uv_sphere_add(
-    segments=96,
-    ring_count=48,
-    radius=1.15,
-    location=(0, 0, 0)
-)
-
-hole = bpy.context.object
-hole.name = "Black Hole"
-hole.data.materials.append(black)
-
-for polygon in hole.data.polygons:
-    polygon.use_smooth = True
-
-# Accretion disk
-def make_ring(name, major, minor, material, z):
-    bpy.ops.mesh.primitive_torus_add(
-        major_segments=160,
-        minor_segments=24,
-        location=(0, 0, z),
-        major_radius=major,
-        minor_radius=minor
+for i in range(120):
+    location = (
+        random.uniform(-12, 12),
+        random.uniform(2, 12),
+        random.uniform(-7, 7)
     )
 
+    bpy.ops.mesh.primitive_uv_sphere_add(
+        segments=8,
+        ring_count=4,
+        radius=random.uniform(0.015, 0.04),
+        location=location
+    )
+
+    star = bpy.context.object
+    star.data.materials.append(white)
+
+# Main scientific object
+if scene_index == 1:
+    # Black hole formation visualization
+    bpy.ops.mesh.primitive_uv_sphere_add(
+        segments=64,
+        ring_count=32,
+        radius=1.2
+    )
     obj = bpy.context.object
-    obj.name = name
-    obj.data.materials.append(material)
+    obj.name = "Black Hole"
+    obj.data.materials.append(black)
+
+    for i, radius in enumerate([1.5, 1.9, 2.4]):
+        bpy.ops.mesh.primitive_torus_add(
+            major_radius=radius,
+            minor_radius=0.12 if i == 0 else 0.07
+        )
+        ring = bpy.context.object
+        ring.data.materials.append(orange if i < 2 else blue)
+
+        ring.keyframe_insert(
+            data_path="rotation_euler",
+            frame=1
+        )
+        ring.rotation_euler[2] = math.radians(100)
+        ring.keyframe_insert(
+            data_path="rotation_euler",
+            frame=scene.frame_end
+        )
+
+elif scene_index == 2:
+    # Massive star
+    bpy.ops.mesh.primitive_uv_sphere_add(
+        segments=64,
+        ring_count=32,
+        radius=2
+    )
+    obj = bpy.context.object
+    obj.name = "Massive Star"
+    obj.data.materials.append(gold)
 
     for polygon in obj.data.polygons:
         polygon.use_smooth = True
 
-    obj.rotation_euler[0] = math.radians(8)
+elif scene_index == 3:
+    # Gravitational collapse visualization
+    for i in range(12):
+        angle = i * math.tau / 12
+        radius = 3
 
-    return obj
+        bpy.ops.mesh.primitive_uv_sphere_add(
+            radius=0.18,
+            location=(
+                math.cos(angle) * radius,
+                0,
+                math.sin(angle) * radius
+            )
+        )
 
-rings = [
-    make_ring("Outer Accretion Disk", 2.15, 0.34, orange, 0),
-    make_ring("Middle Plasma Ring", 1.75, 0.19, gold, 0.04),
-    make_ring("Inner Light Ring", 1.43, 0.09, gold, 0.07),
-    make_ring("Outer Blue Ring", 2.55, 0.035, blue, -0.03)
-]
+        obj = bpy.context.object
+        obj.data.materials.append(orange)
 
-# Animate disk rotation
-for index, ring in enumerate(rings):
-    ring.rotation_euler[2] = 0
-    ring.keyframe_insert(
-        data_path="rotation_euler",
-        frame=1
-    )
+        obj.keyframe_insert(
+            data_path="location",
+            frame=1
+        )
 
-    ring.rotation_euler[2] = math.radians(
-        100 if index < 3 else -35
-    )
+        obj.location = (
+            math.cos(angle) * 0.8,
+            0,
+            math.sin(angle) * 0.8
+        )
 
-    ring.keyframe_insert(
-        data_path="rotation_euler",
-        frame=144
-    )
+        obj.keyframe_insert(
+            data_path="location",
+            frame=scene.frame_end
+        )
 
-# Star field
-random.seed(42)
+elif scene_index == 4:
+    # Supernova visualization
+    for i in range(80):
+        angle = random.uniform(0, math.tau)
+        z = random.uniform(-1, 1)
+        radius = random.uniform(0.1, 0.7)
 
-vertices = []
-faces = []
+        bpy.ops.mesh.primitive_uv_sphere_add(
+            radius=0.06,
+            location=(
+                math.cos(angle) * radius,
+                0,
+                math.sin(angle) * radius
+            )
+        )
 
-for i in range(650):
-    x = random.uniform(-14, 14)
-    y = random.uniform(-14, 14)
-    z = random.uniform(-8, 8)
+        obj = bpy.context.object
+        obj.data.materials.append(orange)
 
-    radius = random.uniform(0.008, 0.025)
+        obj.keyframe_insert(
+            data_path="location",
+            frame=1
+        )
 
-    base = len(vertices)
+        obj.location = (
+            math.cos(angle) * random.uniform(2, 5),
+            0,
+            math.sin(angle) * random.uniform(2, 5)
+        )
 
-    vertices.extend([
-        (x, y, z + radius),
-        (x, y, z - radius),
-        (x + radius, y, z),
-        (x - radius, y, z),
-        (x, y + radius, z),
-        (x, y - radius, z)
-    ])
+        obj.keyframe_insert(
+            data_path="location",
+            frame=scene.frame_end
+        )
 
-    faces.extend([
-        (base, base+2, base+4),
-        (base, base+4, base+3),
-        (base, base+3, base+5),
-        (base, base+5, base+2),
-        (base+1, base+4, base+2),
-        (base+1, base+3, base+4),
-        (base+1, base+5, base+3),
-        (base+1, base+2, base+5)
-    ])
+else:
+    # Accretion disk visualization
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=1)
+    obj = bpy.context.object
+    obj.data.materials.append(black)
 
-mesh = bpy.data.meshes.new("Star Field Mesh")
-mesh.from_pydata(vertices, [], faces)
-mesh.update()
+    for radius in [1.5, 2, 2.5, 3]:
+        bpy.ops.mesh.primitive_torus_add(
+            major_radius=radius,
+            minor_radius=0.08
+        )
+        ring = bpy.context.object
+        ring.data.materials.append(orange)
 
-stars = bpy.data.objects.new("Stars", mesh)
-scene.collection.objects.link(stars)
-stars.data.materials.append(white)
+        ring.keyframe_insert(
+            data_path="rotation_euler",
+            frame=1
+        )
 
-# Lighting
-bpy.ops.object.light_add(
-    type="AREA",
-    location=(0, -4, 6)
+        ring.rotation_euler[2] = math.radians(120)
+        ring.keyframe_insert(
+            data_path="rotation_euler",
+            frame=scene.frame_end
+        )
+
+# Camera movement
+camera.location = (0, -10, 4)
+camera.keyframe_insert(data_path="location", frame=1)
+
+camera.location = (0, -8, 3)
+camera.keyframe_insert(
+    data_path="location",
+    frame=scene.frame_end
 )
 
+# Lighting
+bpy.ops.object.light_add(type="AREA", location=(0, -4, 6))
 light = bpy.context.object
-light.data.energy = 1800
+light.data.energy = 1500
 light.data.shape = "DISK"
 light.data.size = 8
 
-# Camera
-bpy.ops.object.camera_add(
-    location=(0, -11, 5)
-)
-
-camera = bpy.context.object
-scene.camera = camera
-
-direction = Vector((0, 0, 0)) - camera.location
-camera.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
-camera.data.lens = 48
-
-camera.keyframe_insert(
-    data_path="location",
-    frame=1
-)
-
-camera.location = (0, -8.5, 3.7)
-camera.keyframe_insert(
-    data_path="location",
-    frame=144
-)
-
-# Render quality
+# Render
 scene.render.image_settings.file_format = "FFMPEG"
 scene.render.ffmpeg.format = "MPEG4"
 scene.render.ffmpeg.codec = "H264"
-scene.render.ffmpeg.constant_rate_factor = "HIGH"
-scene.render.ffmpeg.ffmpeg_preset = "GOOD"
-scene.render.filepath = "__OUTPUT__"
+scene.render.filepath = str(
+    (VIDEO_DIR / f"scene_{scene_index}.mp4").resolve()
+)
 
-scene.view_settings.view_transform = "Standard"
+scene.render.image_settings.color_mode = "RGB"
+scene.render.filepath = str(
+    (VIDEO_DIR / f"scene_{scene_index}.mp4").resolve()
+)
 
-# Render animation
 bpy.ops.render.render(animation=True)
-'''
 
-BLENDER_SCRIPT = BLENDER_SCRIPT.replace(
-    "__OUTPUT__", output_file
-)
-
-script_path = Path("/tmp/create_blackhole.py")
-script_path.write_text(BLENDER_SCRIPT, encoding="utf-8")
-
-print("Starting Blender animation render...")
-
-subprocess.run(
-    [
-        "blender",
-        "-b",
-        "--python",
-        str(script_path)
-    ],
-    check=True
-)
-
-print("Animation created:", output_file)
+print("Rendered scene:", scene_index)
