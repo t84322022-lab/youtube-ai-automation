@@ -12,9 +12,9 @@ TOPIC = os.getenv(
     "چگونه سیاه‌چاله‌ها تشکیل می‌شوند؟"
 )
 
-def generate_script(topic):
+def generate_storyboard():
     if not API_KEY:
-        raise ValueError("GEMINI_API_KEY is missing!")
+        raise ValueError("GEMINI_API_KEY is missing")
 
     url = (
         "https://generativelanguage.googleapis.com/"
@@ -23,26 +23,51 @@ def generate_script(topic):
     )
 
     prompt = f"""
-برای یک ویدیوی آموزشی یوتیوب درباره موضوع زیر سناریو بنویس:
+برای یک مستند علمی سینمایی درباره موضوع زیر،
+یک سناریوی دقیق و یک نقشه انیمیشن تولید کن.
 
-موضوع: {topic}
+موضوع: {TOPIC}
 
-شرایط:
-- شروع جذاب
-- توضیح علمی و دقیق
-- زبان فارسی روان
-- ساختار مناسب ویدیوی آموزشی
-- تقسیم متن به ۶ بخش مشخص
-- هر بخش دارای عنوان کوتاه باشد
-- پایان تأثیرگذار
+خروجی باید فقط JSON معتبر باشد.
 
-فقط متن سناریو را تولید کن.
+ساختار:
+{{
+  "title": "عنوان مستند",
+  "scenes": [
+    {{
+      "number": 1,
+      "title": "عنوان صحنه",
+      "narration": "متن کامل گویندگی این صحنه",
+      "visual_description": "شرح دقیق تصویر سه بعدی",
+      "objects": ["اشیای موجود در صحنه"],
+      "actions": ["اتفاقات و حرکت های تصویری به ترتیب"],
+      "camera": "حرکت و زاویه دوربین",
+      "duration": 20
+    }}
+  ]
+}}
+
+قوانین:
+- دقیقاً ۶ صحنه مستقل بساز.
+- روایت علمی، دقیق و بدون اطلاعات ساختگی باشد.
+- متن فارسی روان و مناسب گویندگی باشد.
+- هر صحنه باید ادامه منطقی صحنه قبلی باشد.
+- اتفاقات تصویری باید دقیقاً با متن همان صحنه هماهنگ باشند.
+- برای هر صحنه حرکت واقعی اجسام و دوربین را شرح بده.
+- از توصیف های مبهم مثل «تصویر زیبایی از فضا» استفاده نکن.
+- برای پدیده های علمی، شکل، اندازه نسبی، جهت حرکت و تغییرات را مشخص کن.
+- هر بخش narration باید مستقل و قابل گویندگی باشد.
+- duration زمان پیشنهادی بر حسب ثانیه است.
 """
 
     data = {
         "contents": [{
             "parts": [{"text": prompt}]
-        }]
+        }],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "temperature": 0.3
+        }
     }
 
     request = urllib.request.Request(
@@ -55,17 +80,40 @@ def generate_script(topic):
     for attempt in range(5):
         try:
             with urllib.request.urlopen(
-                request, timeout=90
+                request, timeout=120
             ) as response:
                 result = json.loads(
                     response.read().decode("utf-8")
                 )
 
-            return result["candidates"][0]["content"]["parts"][0]["text"]
+            raw = result["candidates"][0]["content"]["parts"][0]["text"]
+            storyboard = json.loads(raw)
+
+            scenes = storyboard.get("scenes", [])
+
+            if len(scenes) != 6:
+                raise ValueError("Expected exactly 6 scenes")
+
+            for scene in scenes:
+                required = [
+                    "narration",
+                    "visual_description",
+                    "objects",
+                    "actions",
+                    "camera"
+                ]
+
+                for key in required:
+                    if key not in scene:
+                        raise ValueError(
+                            f"Missing {key} in scene {scene.get('number')}"
+                        )
+
+            return storyboard
 
         except urllib.error.HTTPError as error:
-            message = error.read().decode("utf-8")
-            print("Gemini API Error:", error.code, message)
+            print("Gemini API Error:", error.code)
+            print(error.read().decode("utf-8"))
 
             if error.code not in (429, 500, 502, 503, 504):
                 raise
@@ -73,26 +121,42 @@ def generate_script(topic):
             if attempt == 4:
                 raise
 
-            wait = 15 * (attempt + 1)
-            print(f"Retrying in {wait} seconds...")
-            time.sleep(wait)
+            time.sleep(15 * (attempt + 1))
 
-    raise RuntimeError("Script generation failed")
+    raise RuntimeError("Storyboard generation failed")
 
 
 def main():
-    print("YouTube AI System Started!")
-
-    script = generate_script(TOPIC)
-
     Path("output").mkdir(exist_ok=True)
 
-    with open(
-        "output/script.txt", "w", encoding="utf-8"
-    ) as file:
-        file.write(script)
+    storyboard = generate_storyboard()
 
-    print("Script generated successfully!")
+    with open(
+        "output/storyboard.json",
+        "w",
+        encoding="utf-8"
+    ) as file:
+        json.dump(
+            storyboard,
+            file,
+            ensure_ascii=False,
+            indent=2
+        )
+
+    full_script = "\n\n".join(
+        scene["narration"]
+        for scene in storyboard["scenes"]
+    )
+
+    with open(
+        "output/script.txt",
+        "w",
+        encoding="utf-8"
+    ) as file:
+        file.write(full_script)
+
+    print("Script generated.")
+    print("Six-scene storyboard generated.")
 
 
 if __name__ == "__main__":
