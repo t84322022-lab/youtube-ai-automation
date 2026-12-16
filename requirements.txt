@@ -1,4 +1,4 @@
 
-piper-tts
+edge-tts
 moviepy
 pillow
