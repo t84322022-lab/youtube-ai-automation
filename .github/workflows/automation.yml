@@ -19,11 +19,12 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install Blender
+      - name: Install Blender and graphics dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y blender
+          sudo apt-get install -y blender ffmpeg libegl1 libgl1 libgles2
           blender --version
+          ffmpeg -version
 
       - name: Install Python dependencies
         run: |
@@ -43,6 +44,7 @@ jobs:
 
       - name: Render six 3D scenes with Blender
         run: |
+          set -e
           for i in 1 2 3 4 5 6
           do
             echo "Rendering scene $i"
