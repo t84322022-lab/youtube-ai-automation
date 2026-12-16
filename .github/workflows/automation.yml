@@ -19,8 +19,11 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install dependencies
-        run: pip install -r requirements.txt
+            - name: Download Persian voice
+        run: python -m piper_tts.download_voices fa_IR-amir-medium
+
+      - name: Generate Persian voice
+        run: python voice.py
 
       - name: Generate script
         env:
