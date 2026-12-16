@@ -4,17 +4,23 @@ import json
 import math
 import random
 import sys
+import shutil
+import subprocess
+
 from pathlib import Path
 from mathutils import Vector
 
 OUTPUT = Path("output")
 VIDEO_DIR = OUTPUT / "videos"
+FRAME_DIR = OUTPUT / "frames"
+
 
 def get_scene_index():
     args = sys.argv
     if "--" in args:
         return int(args[args.index("--") + 1])
     return 1
+
 
 def load_storyboard(index):
     path = OUTPUT / "storyboard.json"
@@ -29,6 +35,7 @@ def load_storyboard(index):
         raise ValueError(f"Invalid scene index: {index}")
 
     return scenes[index - 1]
+
 
 def material(name, color, metallic=0.0, emission=0.0):
     mat = bpy.data.materials.new(name)
@@ -46,6 +53,7 @@ def material(name, color, metallic=0.0, emission=0.0):
 
     return mat
 
+
 def create_sphere(name, location, radius, mat, segments=48, rings=32):
     bpy.ops.mesh.primitive_uv_sphere_add(
         segments=segments,
@@ -62,6 +70,7 @@ def create_sphere(name, location, radius, mat, segments=48, rings=32):
         polygon.use_smooth = True
 
     return obj
+
 
 def create_ring(name, location, major_radius, minor_radius, mat):
     bpy.ops.mesh.primitive_torus_add(
@@ -81,12 +90,20 @@ def create_ring(name, location, major_radius, minor_radius, mat):
 
     return obj
 
+
 def animate_rotation(obj, start, end, frame_start, frame_end):
     obj.rotation_euler.z = start
-    obj.keyframe_insert(data_path="rotation_euler", frame=frame_start)
+    obj.keyframe_insert(
+        data_path="rotation_euler",
+        frame=frame_start
+    )
 
     obj.rotation_euler.z = end
-    obj.keyframe_insert(data_path="rotation_euler", frame=frame_end)
+    obj.keyframe_insert(
+        data_path="rotation_euler",
+        frame=frame_end
+    )
+
 
 def create_stars(count=250):
     star_mat = material(
@@ -97,27 +114,22 @@ def create_stars(count=250):
 
     random.seed(17)
 
-    vertices = []
-    faces = []
-
-    for _ in range(count):
+    for i in range(count):
         x = random.uniform(-18, 18)
         y = random.uniform(3, 24)
         z = random.uniform(-10, 10)
 
-        vertices.append((x, y, z))
+        radius = random.uniform(0.012, 0.035)
 
-    mesh = bpy.data.meshes.new("StarsMesh")
-    mesh.from_pydata(vertices, [], [])
-    mesh.update()
+        create_sphere(
+            f"Star_{i}",
+            (x, y, z),
+            radius,
+            star_mat,
+            segments=8,
+            rings=6
+        )
 
-    obj = bpy.data.objects.new("StarField", mesh)
-    bpy.context.collection.objects.link(obj)
-    obj.data.materials.append(star_mat)
-
-    obj.display_type = "WIRE"
-
-    return obj
 
 def setup_world():
     world = bpy.data.worlds.new("DeepSpace")
@@ -129,6 +141,7 @@ def setup_world():
         0.001, 0.003, 0.015, 1
     )
     background.inputs["Strength"].default_value = 0.15
+
 
 def setup_camera():
     bpy.ops.object.camera_add(
@@ -162,6 +175,7 @@ def setup_camera():
 
     return camera
 
+
 def setup_lighting():
     bpy.ops.object.light_add(
         type="AREA",
@@ -178,6 +192,7 @@ def setup_lighting():
         0,
         0
     )
+
 
 def black_hole_scene():
     black = material(
@@ -225,13 +240,9 @@ def black_hole_scene():
 
     inner.rotation_euler.x = math.radians(72)
 
-    animate_rotation(
-        disk, 0, math.tau, 1, 240
-    )
+    animate_rotation(disk, 0, math.tau, 1, 240)
+    animate_rotation(inner, 0, -math.tau, 1, 240)
 
-    animate_rotation(
-        inner, 0, -math.tau, 1, 240
-    )
 
 def star_scene():
     blue = material(
@@ -272,6 +283,7 @@ def star_scene():
         frame=240
     )
 
+
 def collapse_scene():
     red = material(
         "CollapsingStar",
@@ -298,6 +310,7 @@ def collapse_scene():
         frame=240
     )
 
+
 def supernova_scene():
     orange = material(
         "SupernovaOrange",
@@ -311,12 +324,14 @@ def supernova_scene():
         emission=4.0
     )
 
-    center = create_sphere(
+    create_sphere(
         "ExplosionCore",
         (0, 0, 0),
         0.7,
         white
     )
+
+    random.seed(17)
 
     for i in range(24):
         angle = math.tau * i / 24
@@ -348,6 +363,7 @@ def supernova_scene():
             frame=240
         )
 
+
 def disk_scene():
     blue = material(
         "GasBlue",
@@ -378,9 +394,8 @@ def disk_scene():
 
     disk.rotation_euler.x = math.radians(65)
 
-    animate_rotation(
-        disk, 0, math.tau, 1, 240
-    )
+    animate_rotation(disk, 0, math.tau, 1, 240)
+
 
 def choose_scene(scene_data):
     text = (
@@ -413,10 +428,50 @@ def choose_scene(scene_data):
     else:
         star_scene()
 
+
+def encode_video(frame_path, output_path):
+    ffmpeg = shutil.which("ffmpeg")
+
+    if not ffmpeg:
+        raise RuntimeError(
+            "FFmpeg is not installed on this runner."
+        )
+
+    command = [
+        ffmpeg,
+        "-y",
+        "-framerate", "24",
+        "-i", str(frame_path / "frame_%04d.png"),
+        "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
+        "-crf", "18",
+        "-preset", "medium",
+        "-movflags", "+faststart",
+        str(output_path)
+    ]
+
+    print("Encoding MP4 video...")
+
+    subprocess.run(
+        command,
+        check=True
+    )
+
+
 def render_scene(index):
     scene_data = load_storyboard(index)
 
     VIDEO_DIR.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    frame_path = FRAME_DIR / f"scene_{index}"
+
+    if frame_path.exists():
+        shutil.rmtree(frame_path)
+
+    frame_path.mkdir(
         parents=True,
         exist_ok=True
     )
@@ -433,7 +488,7 @@ def render_scene(index):
 
     scene = bpy.context.scene
 
-    scene.render.engine = "BLENDER_EEVEE"
+    scene.render.engine = "BLENDER_EEVEE_NEXT"
 
     scene.render.resolution_x = 1920
     scene.render.resolution_y = 1080
@@ -450,17 +505,19 @@ def render_scene(index):
     scene.frame_start = 1
     scene.frame_end = duration * 24
 
-    scene.render.image_settings.file_format = "FFMPEG"
-    scene.render.ffmpeg.format = "MPEG4"
-    scene.render.ffmpeg.codec = "H264"
-    scene.render.ffmpeg.constant_rate_factor = "HIGH"
-    scene.render.ffmpeg.ffmpeg_preset = "GOOD"
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_mode = "RGB"
+    scene.render.image_settings.color_depth = "8"
+
+    scene.render.filepath = str(
+        frame_path / "frame_"
+    )
+
+    scene.render.use_file_extension = True
 
     output_path = (
         VIDEO_DIR / f"scene_{index}.mp4"
     )
-
-    scene.render.filepath = str(output_path)
 
     scene.frame_set(1)
 
@@ -471,7 +528,17 @@ def render_scene(index):
 
     bpy.ops.render.render(animation=True)
 
+    print("PNG frames rendered.")
+
+    encode_video(
+        frame_path,
+        output_path
+    )
+
+    shutil.rmtree(frame_path)
+
     print("Rendered:", output_path)
+
 
 if __name__ == "__main__":
     index = get_scene_index()
