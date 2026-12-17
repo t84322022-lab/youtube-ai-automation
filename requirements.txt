@@ -1,4 +1,4 @@
 
-edge-tts
-moviepy
-pillow
+edge-tts>=7.0,<8.0
+moviepy==2.2.1
+pillow>=10.0,<13.0
