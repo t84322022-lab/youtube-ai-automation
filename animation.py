@@ -14,6 +14,11 @@ OUTPUT = Path("output")
 VIDEO_DIR = OUTPUT / "videos"
 FRAME_DIR = OUTPUT / "frames"
 
+RENDER_FPS = 12
+FINAL_FPS = 24
+RENDER_WIDTH = 960
+RENDER_HEIGHT = 540
+
 
 def get_scene_index():
     args = sys.argv
@@ -54,7 +59,7 @@ def material(name, color, metallic=0.0, emission=0.0):
     return mat
 
 
-def create_sphere(name, location, radius, mat, segments=48, rings=32):
+def create_sphere(name, location, radius, mat, segments=32, rings=20):
     bpy.ops.mesh.primitive_uv_sphere_add(
         segments=segments,
         ring_count=rings,
@@ -74,8 +79,8 @@ def create_sphere(name, location, radius, mat, segments=48, rings=32):
 
 def create_ring(name, location, major_radius, minor_radius, mat):
     bpy.ops.mesh.primitive_torus_add(
-        major_segments=96,
-        minor_segments=16,
+        major_segments=64,
+        minor_segments=12,
         location=location,
         major_radius=major_radius,
         minor_radius=minor_radius
@@ -105,7 +110,7 @@ def animate_rotation(obj, start, end, frame_start, frame_end):
     )
 
 
-def create_stars(count=250):
+def create_stars(count=100):
     star_mat = material(
         "StarMaterial",
         (0.65, 0.8, 1.0),
@@ -114,21 +119,59 @@ def create_stars(count=250):
 
     random.seed(17)
 
+    bpy.ops.mesh.primitive_uv_sphere_add(
+        segments=6,
+        ring_count=4,
+        radius=1
+    )
+
+    base = bpy.context.object
+    base_mesh = base.data
+
+    base_vertices = [
+        vertex.co.copy()
+        for vertex in base_mesh.vertices
+    ]
+
+    base_faces = [
+        list(polygon.vertices)
+        for polygon in base_mesh.polygons
+    ]
+
+    vertices = []
+    faces = []
+
     for i in range(count):
         x = random.uniform(-18, 18)
         y = random.uniform(3, 24)
         z = random.uniform(-10, 10)
 
         radius = random.uniform(0.012, 0.035)
+        offset = len(vertices)
 
-        create_sphere(
-            f"Star_{i}",
-            (x, y, z),
-            radius,
-            star_mat,
-            segments=8,
-            rings=6
-        )
+        for vertex in base_vertices:
+            vertices.append((
+                x + vertex.x * radius,
+                y + vertex.y * radius,
+                z + vertex.z * radius
+            ))
+
+        for face in base_faces:
+            faces.append([
+                index + offset
+                for index in face
+            ])
+
+    mesh = bpy.data.meshes.new("StarFieldMesh")
+    mesh.from_pydata(vertices, [], faces)
+    mesh.materials.append(star_mat)
+    mesh.update()
+
+    stars = bpy.data.objects.new("StarField", mesh)
+    bpy.context.collection.objects.link(stars)
+
+    bpy.data.objects.remove(base, do_unlink=True)
+    bpy.data.meshes.remove(base_mesh)
 
 
 def setup_world():
@@ -143,7 +186,7 @@ def setup_world():
     background.inputs["Strength"].default_value = 0.15
 
 
-def setup_camera():
+def setup_camera(frame_end):
     bpy.ops.object.camera_add(
         location=(0, -13, 4)
     )
@@ -170,7 +213,7 @@ def setup_camera():
     camera.location = (0, -10, 3)
     camera.keyframe_insert(
         data_path="location",
-        frame=240
+        frame=frame_end
     )
 
     return camera
@@ -194,7 +237,7 @@ def setup_lighting():
     )
 
 
-def black_hole_scene():
+def black_hole_scene(frame_end):
     black = material(
         "BlackHole",
         (0.001, 0.001, 0.002),
@@ -240,11 +283,16 @@ def black_hole_scene():
 
     inner.rotation_euler.x = math.radians(72)
 
-    animate_rotation(disk, 0, math.tau, 1, 240)
-    animate_rotation(inner, 0, -math.tau, 1, 240)
+    animate_rotation(
+        disk, 0, math.tau, 1, frame_end
+    )
+
+    animate_rotation(
+        inner, 0, -math.tau, 1, frame_end
+    )
 
 
-def star_scene():
+def star_scene(frame_end):
     blue = material(
         "StarBlue",
         (0.08, 0.35, 1.0),
@@ -280,11 +328,11 @@ def star_scene():
     star.scale = (1.12, 1.12, 1.12)
     star.keyframe_insert(
         data_path="scale",
-        frame=240
+        frame=frame_end
     )
 
 
-def collapse_scene():
+def collapse_scene(frame_end):
     red = material(
         "CollapsingStar",
         (1.0, 0.12, 0.015),
@@ -307,11 +355,11 @@ def collapse_scene():
     core.scale = (0.3, 0.3, 0.3)
     core.keyframe_insert(
         data_path="scale",
-        frame=240
+        frame=frame_end
     )
 
 
-def supernova_scene():
+def supernova_scene(frame_end):
     orange = material(
         "SupernovaOrange",
         (1.0, 0.2, 0.015),
@@ -347,8 +395,8 @@ def supernova_scene():
             direction * 0.8,
             0.12,
             orange,
-            segments=16,
-            rings=12
+            segments=12,
+            rings=8
         )
 
         obj.location = direction * 0.8
@@ -360,11 +408,11 @@ def supernova_scene():
         obj.location = direction * random.uniform(3, 6)
         obj.keyframe_insert(
             data_path="location",
-            frame=240
+            frame=frame_end
         )
 
 
-def disk_scene():
+def disk_scene(frame_end):
     blue = material(
         "GasBlue",
         (0.08, 0.3, 0.9),
@@ -394,10 +442,12 @@ def disk_scene():
 
     disk.rotation_euler.x = math.radians(65)
 
-    animate_rotation(disk, 0, math.tau, 1, 240)
+    animate_rotation(
+        disk, 0, math.tau, 1, frame_end
+    )
 
 
-def choose_scene(scene_data):
+def choose_scene(scene_data, frame_end):
     text = (
         scene_data.get("title", "") + " " +
         scene_data.get("visual_description", "") + " " +
@@ -408,25 +458,25 @@ def choose_scene(scene_data):
     if any(word in text for word in [
         "supernova", "انفجار ابرنواختری", "ابرنواختر"
     ]):
-        supernova_scene()
+        supernova_scene(frame_end)
 
     elif any(word in text for word in [
         "collapse", "فروپاشی", "رمبش"
     ]):
-        collapse_scene()
+        collapse_scene(frame_end)
 
     elif any(word in text for word in [
         "black hole", "سیاه‌چاله", "سیاه چاله"
     ]):
-        black_hole_scene()
+        black_hole_scene(frame_end)
 
     elif any(word in text for word in [
         "disk", "قرص برافزایشی", "قرص گازی"
     ]):
-        disk_scene()
+        disk_scene(frame_end)
 
     else:
-        star_scene()
+        star_scene(frame_end)
 
 
 def encode_video(frame_path, output_path):
@@ -440,17 +490,19 @@ def encode_video(frame_path, output_path):
     command = [
         ffmpeg,
         "-y",
-        "-framerate", "24",
+        "-framerate", str(RENDER_FPS),
         "-i", str(frame_path / "frame_%04d.png"),
+        "-vf",
+        "scale=1920:1080:flags=lanczos,fps=24",
         "-c:v", "libx264",
         "-pix_fmt", "yuv420p",
         "-crf", "18",
-        "-preset", "medium",
+        "-preset", "ultrafast",
         "-movflags", "+faststart",
         str(output_path)
     ]
 
-    print("Encoding MP4 video...")
+    print("Encoding Full HD MP4 video...")
 
     subprocess.run(
         command,
@@ -480,22 +532,6 @@ def render_scene(index):
     bpy.ops.object.delete(use_global=False)
 
     setup_world()
-    setup_camera()
-    setup_lighting()
-    create_stars()
-
-    choose_scene(scene_data)
-
-    scene = bpy.context.scene
-
-    # Blender 5.0.1 compatible render engine
-    scene.render.engine = "BLENDER_EEVEE"
-
-    scene.render.resolution_x = 1920
-    scene.render.resolution_y = 1080
-    scene.render.resolution_percentage = 100
-
-    scene.render.fps = 24
 
     duration = int(
         scene_data.get("duration", 20)
@@ -503,8 +539,26 @@ def render_scene(index):
 
     duration = max(8, min(duration, 45))
 
+    frame_end = duration * RENDER_FPS
+
+    setup_camera(frame_end)
+    setup_lighting()
+    create_stars()
+
+    choose_scene(scene_data, frame_end)
+
+    scene = bpy.context.scene
+
+    scene.render.engine = "BLENDER_EEVEE"
+
+    scene.render.resolution_x = RENDER_WIDTH
+    scene.render.resolution_y = RENDER_HEIGHT
+    scene.render.resolution_percentage = 100
+
+    scene.render.fps = RENDER_FPS
+
     scene.frame_start = 1
-    scene.frame_end = duration * 24
+    scene.frame_end = frame_end
 
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGB"
@@ -516,6 +570,11 @@ def render_scene(index):
 
     scene.render.use_file_extension = True
 
+    # تنظیم کیفیت و کاهش هزینه پردازش
+    scene.render.resolution_percentage = 100
+
+    scene.eevee.taa_render_samples = 8
+
     output_path = (
         VIDEO_DIR / f"scene_{index}.mp4"
     )
@@ -525,6 +584,12 @@ def render_scene(index):
     print(
         f"Rendering scene {index}: "
         f"{scene_data.get('title', '')}"
+    )
+
+    print(
+        f"Frames: {frame_end} | "
+        f"Resolution: {RENDER_WIDTH}x{RENDER_HEIGHT} | "
+        f"FPS: {RENDER_FPS}"
     )
 
     bpy.ops.render.render(animation=True)
