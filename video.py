@@ -11,75 +11,152 @@ OUTPUT = Path("output")
 VIDEO_DIR = OUTPUT / "videos"
 AUDIO_DIR = OUTPUT / "audio"
 
-def create_video():
-    scene_clips = []
+FINAL_WIDTH = 1920
+FINAL_HEIGHT = 1080
+FINAL_FPS = 24
 
-    for index in range(1, 7):
-        video_path = VIDEO_DIR / f"scene_{index}.mp4"
-        audio_path = AUDIO_DIR / f"scene_{index}.mp3"
+VIDEO_BITRATE = "12000k"
+AUDIO_BITRATE = "192k"
 
-        if not video_path.exists():
-            raise FileNotFoundError(
-                f"Animation missing: {video_path}"
+
+def prepare_scene(index):
+    video_path = VIDEO_DIR / f"scene_{index}.mp4"
+    audio_path = AUDIO_DIR / f"scene_{index}.mp3"
+
+    if not video_path.exists():
+        raise FileNotFoundError(
+            f"Animation missing: {video_path}"
+        )
+
+    if not audio_path.exists():
+        raise FileNotFoundError(
+            f"Narration missing: {audio_path}"
+        )
+
+    print(f"Loading scene {index}...")
+
+    video = VideoFileClip(str(video_path))
+    audio = AudioFileClip(str(audio_path))
+
+    try:
+        if video.duration <= 0 or audio.duration <= 0:
+            raise ValueError(
+                f"Invalid duration in scene {index}"
             )
 
-        if not audio_path.exists():
-            raise FileNotFoundError(
-                f"Narration missing: {audio_path}"
-            )
-
-        print(f"Combining scene {index}...")
-
-        video = VideoFileClip(str(video_path))
-        audio = AudioFileClip(str(audio_path))
-
-        # Match scene duration to its narration
+        # Match video duration to narration.
         if video.duration < audio.duration:
             video = video.with_effects([
                 vfx.Loop(duration=audio.duration)
             ])
 
-        video = video.subclipped(0, audio.duration)
+        video = video.subclipped(
+            0,
+            audio.duration
+        )
 
-        # Fit to Full HD 16:9
-        video = video.resized(height=1080)
+        # Resize while preserving aspect ratio.
+        video = video.resized(
+            height=FINAL_HEIGHT
+        )
 
-        if video.w < 1920:
-            video = video.resized(width=1920)
+        if video.w < FINAL_WIDTH:
+            video = video.resized(
+                width=FINAL_WIDTH
+            )
 
+        # Center crop to 16:9 Full HD.
         video = video.cropped(
             x_center=video.w / 2,
             y_center=video.h / 2,
-            width=1920,
-            height=1080
+            width=FINAL_WIDTH,
+            height=FINAL_HEIGHT
         )
 
+        # Set final frame rate.
+        video = video.with_fps(FINAL_FPS)
+
+        # Attach scene narration.
         video = video.with_audio(audio)
 
-        scene_clips.append(video)
+        print(
+            f"Scene {index} ready | "
+            f"Video: {video.duration:.2f}s | "
+            f"Audio: {audio.duration:.2f}s"
+        )
 
-    final_video = concatenate_videoclips(
-        scene_clips,
-        method="compose"
+        return video, audio
+
+    except Exception:
+        video.close()
+        audio.close()
+        raise
+
+
+def create_video():
+    scene_clips = []
+    audio_clips = []
+
+    OUTPUT.mkdir(
+        parents=True,
+        exist_ok=True
     )
 
-    output_path = OUTPUT / "final_video.mp4"
+    try:
+        for index in range(1, 7):
+            video, audio = prepare_scene(index)
 
-    final_video.write_videofile(
-        str(output_path),
-        fps=24,
-        codec="libx264",
-        audio_codec="aac",
-        preset="medium",
-        bitrate="12000k"
-    )
+            scene_clips.append(video)
+            audio_clips.append(audio)
 
-    final_video.close()
+        print("Combining all scenes...")
 
-    for clip in scene_clips:
-        clip.close()
+        final_video = concatenate_videoclips(
+            scene_clips,
+            method="compose"
+        )
 
-    print("Final Full HD documentary created:", output_path)
+        output_path = OUTPUT / "final_video.mp4"
+
+        print("Rendering final documentary...")
+
+        final_video.write_videofile(
+            str(output_path),
+            fps=FINAL_FPS,
+            codec="libx264",
+            audio_codec="aac",
+            audio_bitrate=AUDIO_BITRATE,
+            preset="medium",
+            bitrate=VIDEO_BITRATE,
+            threads=4,
+            ffmpeg_params=[
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart"
+            ],
+            logger="bar"
+        )
+
+        final_video.close()
+
+        print(
+            "Final documentary created:",
+            output_path
+        )
+
+    finally:
+        for clip in scene_clips:
+            try:
+                clip.close()
+            except Exception:
+                pass
+
+        for audio in audio_clips:
+            try:
+                audio.close()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":
