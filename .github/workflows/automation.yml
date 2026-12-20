@@ -1,4 +1,3 @@
-
 name: YouTube AI Automation
 
 on:
@@ -6,9 +5,13 @@ on:
   schedule:
     - cron: "0 8 * * *"
 
+permissions:
+  contents: read
+
 jobs:
   generate:
     runs-on: ubuntu-latest
+    timeout-minutes: 360
 
     steps:
       - name: Checkout repository
@@ -18,8 +21,10 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
 
-      - name: Install Blender and graphics dependencies
+      - name: Install Blender and FFmpeg
         run: |
           sudo apt-get update
           sudo apt-get install -y blender ffmpeg libegl1 libgl1 libgles2
@@ -29,34 +34,33 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          python -m pip install -r requirements.txt
 
       - name: Generate script and storyboard
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: python main.py
 
-      - name: Generate Persian narration
+      - name: Generate Persian dialogue audio
         run: python voice.py
 
-      - name: Create video output folder
-        run: mkdir -p output/videos
-
-      - name: Render six 3D scenes with Blender
+      - name: Render every storyboard scene in Blender
+        shell: bash
         run: |
-          set -e
-          for i in 1 2 3 4 5 6
-          do
-            echo "Rendering scene $i"
-            blender -b --python animation.py -- $i
+          set -euo pipefail
+          scene_count=$(python -c "import json; print(len(json.load(open('output/storyboard.json', encoding='utf-8'))['scenes']))")
+          for scene_index in $(seq 1 "$scene_count"); do
+            echo "Rendering scene ${scene_index}/${scene_count}"
+            blender -b --python animation.py -- "$scene_index"
           done
 
-      - name: Create final video
+      - name: Assemble final documentary
         run: python video.py
 
-      - name: Save generated files
+      - name: Upload generated documentary and project outputs
         uses: actions/upload-artifact@v4
         with:
           name: youtube-output
           path: output/
           if-no-files-found: error
+          compression-level: 0
