@@ -1,41 +1,33 @@
-def setup_camera(beats, durations):
-    bpy.ops.object.camera_add(location=(0, -18, 5))
+      - name: Render every storyboard scene in Blender
+        shell: bash
+        run: |
+          set -euo pipefail
 
-    camera = bpy.context.object
-    camera.name = "CinematicDocumentaryCamera"
-    camera.data.lens = 48
-    camera.data.dof.use_dof = True
-    camera.data.dof.focus_distance = 18
-    camera.data.dof.aperture_fstop = 8.0
+          mkdir -p output/videos
 
-    bpy.context.scene.camera = camera
+          scene_count=$(python -c "import json; print(len(json.load(open('output/storyboard.json', encoding='utf-8'))['scenes']))")
 
-    frame = 1
+          if [[ "$scene_count" -lt 1 ]]; then
+            echo "ERROR: storyboard contains no scenes"
+            exit 1
+          fi
 
-    for i, duration in enumerate(durations):
-        cx = i * SCENE_GAP
+          for scene_index in $(seq 1 "$scene_count"); do
+            output_file="output/videos/scene_${scene_index}.mp4"
 
-        loc = Vector((cx, -18, 5.0))
-        target = Vector((cx, 0, 0))
+            rm -f "$output_file"
 
-        camera.location = loc
-        camera.rotation_euler = (
-            target - loc
-        ).to_track_quat("-Z", "Y").to_euler()
+            echo "======================================"
+            echo "Rendering scene ${scene_index}/${scene_count}"
+            echo "======================================"
 
-        camera.keyframe_insert(
-            data_path="location",
-            frame=frame
-        )
+            blender -b --python-exit-code 1 --python animation.py -- "$scene_index"
 
-        camera.keyframe_insert(
-            data_path="rotation_euler",
-            frame=frame
-        )
+            if [[ ! -s "$output_file" ]]; then
+              echo "ERROR: Blender did not create $output_file"
+              find output -maxdepth 4 -type f -printf '%p (%s bytes)\n' | sort || true
+              exit 1
+            fi
 
-        frame += max(
-            1,
-            int(round(duration * RENDER_FPS))
-        )
-
-    return camera
+            echo "SUCCESS: $output_file"
+          done
