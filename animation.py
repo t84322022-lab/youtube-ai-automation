@@ -168,11 +168,18 @@ def animate_location(obj, start, end, p0, p1):
 
 
 def setup_world():
+    """Configure the world without relying on version-specific compositor APIs.
+
+    Blender 5.0 changed both the scene compositor interface and the Glare
+    node properties. The compositor is optional for this animation, so this
+    function deliberately avoids creating a Glare node. This keeps rendering
+    compatible across Blender 4.x and 5.x instead of failing before frame 1.
+    """
     scene = bpy.context.scene
     world = bpy.data.worlds.new("DeepSpaceWorld") if not scene.world else scene.world
     scene.world = world
     world.use_nodes = True
-    background = world.node_tree.nodes.get("Background")
+    background = world.node_tree.nodes.get("Background") if world.node_tree else None
     if background is not None:
         background.inputs["Color"].default_value = (0.002, 0.004, 0.018, 1)
         background.inputs["Strength"].default_value = 0.12
@@ -180,47 +187,11 @@ def setup_world():
     try:
         scene.view_settings.view_transform = "AgX"
     except Exception:
-        scene.view_settings.view_transform = "Standard"
+        try:
+            scene.view_settings.view_transform = "Standard"
+        except Exception:
+            pass
     scene.render.film_transparent = False
-
-    # Blender 5.0 moved the compositor tree from scene.node_tree to
-    # scene.compositing_node_group. Keep the older API for Blender 4.x.
-    if hasattr(scene, "compositing_node_group"):
-        tree = bpy.data.node_groups.new(
-            name="DeepSpaceCompositor", type="CompositorNodeTree"
-        )
-        scene.compositing_node_group = tree
-
-        # A compositor node group needs an explicit output interface in 5.0+.
-        tree.interface.new_socket(
-            name="Image", in_out="OUTPUT", socket_type="NodeSocketColor"
-        )
-        render_layers = tree.nodes.new(type="CompositorNodeRLayers")
-        glare = tree.nodes.new(type="CompositorNodeGlare")
-        output = tree.nodes.new(type="NodeGroupOutput")
-
-        render_layers.location = (-500, 0)
-        glare.location = (-200, 0)
-        output.location = (100, 0)
-        tree.links.new(render_layers.outputs["Image"], glare.inputs["Image"])
-        tree.links.new(glare.outputs["Image"], output.inputs["Image"])
-    else:
-        scene.use_nodes = True
-        tree = scene.node_tree
-        tree.nodes.clear()
-        render_layers = tree.nodes.new("CompositorNodeRLayers")
-        glare = tree.nodes.new("CompositorNodeGlare")
-        composite = tree.nodes.new("CompositorNodeComposite")
-        tree.links.new(render_layers.outputs["Image"], glare.inputs["Image"])
-        tree.links.new(glare.outputs["Image"], composite.inputs["Image"])
-
-    glare.glare_type = "FOG_GLOW"
-    glare.quality = "MEDIUM"
-    if hasattr(glare, "threshold"):
-        glare.threshold = 1.3
-    if hasattr(glare, "mix"):
-        glare.mix = -0.88
-
 
 def add_starfield(seed, center_x, count=170):
     random.seed(seed)
