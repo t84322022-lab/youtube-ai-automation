@@ -48,10 +48,37 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p output/videos
           scene_count=$(python -c "import json; print(len(json.load(open('output/storyboard.json', encoding='utf-8'))['scenes']))")
+          if [[ "$scene_count" -lt 1 ]]; then
+            echo "ERROR: storyboard contains no scenes"
+            exit 1
+          fi
           for scene_index in $(seq 1 "$scene_count"); do
+            output_file="output/videos/scene_${scene_index}.mp4"
+            rm -f "$output_file"
             echo "Rendering scene ${scene_index}/${scene_count}"
             blender -b --python animation.py -- "$scene_index"
+            if [[ ! -s "$output_file" ]]; then
+              echo "ERROR: Blender did not create $output_file"
+              echo "Current directory: $(pwd)"
+              echo "Files under output:"
+              find output -maxdepth 4 -type f -printf '%p (%s bytes)\n' | sort || true
+              exit 1
+            fi
+            echo "Verified: $output_file ($(stat -c%s "$output_file") bytes)"
+          done
+
+      - name: Verify scene videos before assembly
+        shell: bash
+        run: |
+          set -euo pipefail
+          scene_count=$(python -c "import json; print(len(json.load(open('output/storyboard.json', encoding='utf-8'))['scenes']))")
+          for scene_index in $(seq 1 "$scene_count"); do
+            test -s "output/videos/scene_${scene_index}.mp4" || {
+              echo "Missing or empty scene video: output/videos/scene_${scene_index}.mp4"
+              exit 1
+            }
           done
 
       - name: Assemble final documentary
